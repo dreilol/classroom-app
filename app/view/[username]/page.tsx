@@ -2,6 +2,7 @@
 import { useEffect, useState, Suspense } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useParams } from 'next/navigation'
+import { downloadMultipleDaysDocx } from '@/lib/generateDocx' // Updated import
 
 function GuestViewContent() {
   const params = useParams()
@@ -14,11 +15,12 @@ function GuestViewContent() {
   const [students, setStudents] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [expandedSubject, setExpandedSubject] = useState<string | null>(null)
+  
+  const [isDownloading, setIsDownloading] = useState(false) // New state for the master button
 
   const [filterSubject, setFilterSubject] = useState('all')
   const [filterLogType, setFilterLogType] = useState('all')
 
-  // Date/Calendar state
   const [currentMonth, setCurrentMonth] = useState(() => {
     const d = new Date()
     return new Date(d.getFullYear(), d.getMonth(), 1)
@@ -38,7 +40,6 @@ function GuestViewContent() {
       setAvailableDates(uniqueDates)
       if (uniqueDates.length > 0) {
         setDate(uniqueDates[0])
-        // Auto-focus the calendar to the month of the latest record
         const latestDate = new Date(uniqueDates[0])
         setCurrentMonth(new Date(latestDate.getFullYear(), latestDate.getMonth(), 1))
       } else {
@@ -82,6 +83,48 @@ function GuestViewContent() {
     setFilterLogType('all')
     setExpandedSubject(null)
   }, [date])
+
+  // NEW MASTER DOWNLOAD HANDLER
+  const handleDownloadMonth = async () => {
+    if (filterSubject === 'all') {
+      alert("Please select a specific subject from the 'Filter by Subject' dropdown to download its full log.");
+      return;
+    }
+
+    setIsDownloading(true);
+    const selectedSub = subjects.find(s => s.id === filterSubject);
+    if (!selectedSub) return;
+
+    // 1. Fetch ALL records for this subject (ignoring the current selected date)
+    const { data: att } = await supabase.from('attendance').select('*').eq('subject_id', filterSubject);
+    const { data: rec } = await supabase.from('recitation').select('*').eq('subject_id', filterSubject);
+    const { data: nts } = await supabase.from('daily_notes').select('*').eq('subject_id', filterSubject);
+
+    // 2. Find all unique dates that have data for this subject
+    const allDatesWithData = Array.from(new Set([
+      ...(att?.map(a => a.date) || []),
+      ...(rec?.map(r => r.date) || []),
+      ...(nts?.map(n => n.date) || [])
+    ])).sort((a, b) => a.localeCompare(b)); // Sort oldest to newest for the document
+
+    if (allDatesWithData.length === 0) {
+      alert("No records found for this subject.");
+      setIsDownloading(false);
+      return;
+    }
+
+    // 3. Generate Document
+    await downloadMultipleDaysDocx({
+      subjectName: selectedSub.name,
+      dates: allDatesWithData,
+      allAttendance: att || [],
+      allRecitation: rec || [],
+      allNotes: nts || [],
+      students: students
+    });
+
+    setIsDownloading(false);
+  };
 
   // Calendar Generation Logic
   const getDaysInMonth = (year: number, month: number) => new Date(year, month + 1, 0).getDate();
@@ -166,9 +209,9 @@ function GuestViewContent() {
                 </div>
               </div>
 
-              {/* Filters */}
+              {/* Filters & MASTER DOWNLOAD BUTTON */}
               {availableDates.length > 0 && (
-                <div className="flex flex-col gap-3 border-t border-[var(--border)] pt-4 sm:flex-row sm:items-center">
+                <div className="flex flex-col gap-3 border-t border-[var(--border)] pt-4 sm:flex-row sm:items-end">
                   <div className="flex-1">
                     <label className="field-label mb-1">Filter by Subject</label>
                     <select value={filterSubject} onChange={e => setFilterSubject(e.target.value)} className="field py-2 text-sm">
@@ -186,6 +229,15 @@ function GuestViewContent() {
                       <option value="without_recitation">Without Recitation</option>
                     </select>
                   </div>
+                  
+                  {/* NEW MASTER BUTTON */}
+                  <button 
+                    onClick={handleDownloadMonth}
+                    disabled={isDownloading}
+                    className="btn btn-primary shrink-0 py-2.5"
+                  >
+                    {isDownloading ? "Generating..." : "Download Subject Log"}
+                  </button>
                 </div>
               )}
             </div>
