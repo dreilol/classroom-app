@@ -61,35 +61,45 @@ export async function downloadMultipleDaysDocx({
       new Paragraph({ text: `Attendance Summary: Present (${present}) | Absent (${absent}) | Late (${late})`, spacing: { after: 200 } })
     );
 
+  
     if (attDetails.length > 0) {
       const attRows = [
         new TableRow({
           children: [
-            new TableCell({ children: [new Paragraph({ text: "Student Name", bold: true })] }),
-            new TableCell({ children: [new Paragraph({ text: "Status", bold: true })] }),
+            // FIXED HEADER
+            new TableCell({ 
+              children: [
+                new Paragraph({ children: [new TextRun({ text: "Student Name", bold: true })] })
+              ] 
+            }),
+            // FIXED HEADER
+            new TableCell({ 
+              children: [
+                new Paragraph({ children: [new TextRun({ text: "Status", bold: true })] })
+              ] 
+            }),
           ],
         }),
         ...attDetails.map(a => {
-          // Determine cell background color based on status
-          let cellColor = "FFFFFF"; // White default
-          let textColor = "000000"; // Black default
+          let cellColor = "FFFFFF";
+          let textColor = "000000";
 
           if (a.rawStatus === 'A') {
-            cellColor = "FECDD3"; // Soft Red background
-            textColor = "9F1239"; // Dark Red text
+            cellColor = "FECDD3";
+            textColor = "9F1239";
           } else if (a.rawStatus === 'P') {
-            cellColor = "D1FAE5"; // Soft Green background
-            textColor = "065F46"; // Dark Green text
+            cellColor = "D1FAE5";
+            textColor = "065F46";
           } else if (a.rawStatus === 'L') {
-            cellColor = "FEF3C7"; // Soft Yellow background
-            textColor = "92400E"; // Dark Yellow text
+            cellColor = "FEF3C7";
+            textColor = "92400E";
           }
 
           return new TableRow({
             children: [
               new TableCell({ children: [new Paragraph(a.name)] }),
               new TableCell({ 
-                shading: { fill: cellColor }, // APPLY COLOR HERE
+                shading: { fill: cellColor },
                 children: [
                   new Paragraph({ 
                     children: [new TextRun({ text: a.status, color: textColor, bold: true })] 
@@ -109,8 +119,18 @@ export async function downloadMultipleDaysDocx({
       const recRows = [
         new TableRow({
           children: [
-            new TableCell({ children: [new Paragraph({ text: "Student Name", bold: true })] }),
-            new TableCell({ children: [new Paragraph({ text: "Times Called", bold: true })] }),
+            // FIXED HEADER
+            new TableCell({ 
+              children: [
+                new Paragraph({ children: [new TextRun({ text: "Student Name", bold: true })] })
+              ] 
+            }),
+            // FIXED HEADER
+            new TableCell({ 
+              children: [
+                new Paragraph({ children: [new TextRun({ text: "Times Called", bold: true })] })
+              ] 
+            }),
           ],
         }),
         ...recDetails.map(r => new TableRow({
