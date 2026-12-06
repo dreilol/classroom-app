@@ -2,6 +2,7 @@
 import { useEffect, useState, Suspense } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useParams } from 'next/navigation'
+import GuestHeader from "@/app/components/GuestHeader";
 
 function GuestViewContent() {
   const params = useParams()
@@ -101,6 +102,7 @@ function GuestViewContent() {
 
   return (
     <div className="min-h-screen">
+       <GuestHeader />
       <div className="page-container narrow">
         <div className="mx-auto max-w-4xl space-y-5">
           
