@@ -8,6 +8,7 @@ function FinanceGuestContent() {
   const [expenses, setExpenses] = useState<any[]>([]);
   const [fees, setFees] = useState<any[]>([]);
   const [students, setStudents] = useState<any[]>([]);
+  const [topups, setTopups] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   
   // For the "Who's Paid" tracker
@@ -18,11 +19,12 @@ function FinanceGuestContent() {
 
   useEffect(() => {
     const fetchFinanceData = async () => {
-      const [{ data: p }, { data: e }, { data: f }, { data: s }] = await Promise.all([
+      const [{ data: p }, { data: e }, { data: f }, { data: s }, { data: t }] = await Promise.all([
         supabase.from("payments").select("*").eq("status", "Paid"),
         supabase.from("expenses").select("*").order("created_at", { ascending: false }),
         supabase.from("fees").select("*").order("created_at", { ascending: false }),
-        supabase.from("students").select("*").eq("archived", false).order("name")
+        supabase.from("students").select("*").eq("archived", false).order("name"),
+        supabase.from("topups").select("*").order("created_at", { ascending: false })
       ]);
 
       if (p) setPayments(p);
@@ -33,6 +35,7 @@ function FinanceGuestContent() {
         if (f.length > 0) setActiveFeeId(f[0].id);
       }
       if (s) setStudents(s);
+      if (t) setTopups(t);
       setLoading(false);
     };
 
@@ -41,8 +44,9 @@ function FinanceGuestContent() {
 
   // Math
   const totalCollected = payments.reduce((sum, p) => sum + Number(p.amount_paid), 0);
+  const totalTopups = topups.reduce((sum, t) => sum + Number(t.amount), 0);
   const totalExpenses = expenses.reduce((sum, e) => sum + Number(e.amount), 0);
-  const currentBalance = totalCollected - totalExpenses;
+  const currentBalance = totalCollected + totalTopups - totalExpenses;
 
   // Group Payments by Fee ID for the Ledger
   const groupedCollections = fees.map(fee => {
@@ -100,6 +104,12 @@ function FinanceGuestContent() {
                     <span className="grid h-6 w-6 place-items-center rounded-full bg-emerald-400/20">↓</span>
                     Total Collected: ₱{totalCollected.toFixed(2)}
                   </div>
+                  {totalTopups > 0 && (
+                    <div className="flex items-center gap-2 text-sm font-semibold text-emerald-300">
+                      <span className="grid h-6 w-6 place-items-center rounded-full bg-emerald-400/20">+</span>
+                      Manual Income: ₱{totalTopups.toFixed(2)}
+                    </div>
+                  )}
                   <div className="flex items-center gap-2 text-sm font-semibold text-rose-300">
                     <span className="grid h-6 w-6 place-items-center rounded-full bg-rose-400/20">↑</span>
                     Total Spent: ₱{totalExpenses.toFixed(2)}
@@ -250,6 +260,30 @@ function FinanceGuestContent() {
                 </section>
 
               </div>
+
+              {/* MANUAL INCOME SECTION */}
+              {topups.length > 0 && (
+                <section className="panel panel-pad">
+                  <div className="flex items-center gap-2 mb-4">
+                    <div className="grid h-8 w-8 place-items-center rounded-full bg-[var(--success-soft)] text-[var(--success)] font-bold">+</div>
+                    <h2 className="panel-title">Manual Income</h2>
+                  </div>
+                  <ul className="space-y-3">
+                    {topups.map(tp => (
+                      <li key={tp.id} className="flex justify-between items-center p-4 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)]">
+                        <div>
+                          <p className="font-bold text-[var(--foreground)]">{tp.description}</p>
+                          <p className="text-xs text-[var(--muted)] mt-0.5">
+                            {new Date(tp.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                            {tp.reference_no && ` • Ref: ${tp.reference_no}`}
+                          </p>
+                        </div>
+                        <span className="font-extrabold text-[var(--success)]">+₱{Number(tp.amount).toFixed(2)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
             </>
           )}
           

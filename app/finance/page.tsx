@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import AppHeader from "@/app/components/AppHeader";
 
@@ -8,11 +8,11 @@ export default function FinancePage() {
   const [fees, setFees] = useState<any[]>([]);
   const [activeFee, setActiveFee] = useState<any>(null);
   
-  // Two separate payment states
-  const [sessionPayments, setSessionPayments] = useState<any[]>([]); // For the current grid
-  const [allPayments, setAllPayments] = useState<any[]>([]); // For the global balance
+  const [sessionPayments, setSessionPayments] = useState<any[]>([]);
+  const [allPayments, setAllPayments] = useState<any[]>([]);
   
   const [expenses, setExpenses] = useState<any[]>([]);
+  const [topups, setTopups] = useState<any[]>([]);
   
   const [isSessionMenuOpen, setIsSessionMenuOpen] = useState(false);
 
@@ -21,6 +21,13 @@ export default function FinancePage() {
   const [expenseDesc, setExpenseDesc] = useState("");
   const [expenseAmount, setExpenseAmount] = useState("");
   const [expenseRef, setExpenseRef] = useState("");
+  
+  const [topupDesc, setTopupDesc] = useState("");
+  const [topupAmount, setTopupAmount] = useState("");
+  const [topupRef, setTopupRef] = useState("");
+
+  // Month filter: "all" or "YYYY-MM"
+  const [monthFilter, setMonthFilter] = useState<string>("all");
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -28,11 +35,12 @@ export default function FinancePage() {
 
   const fetchData = async () => {
     setLoading(true);
-    const [{ data: stds }, { data: fs }, { data: exps }, { data: allPays }] = await Promise.all([
+    const [{ data: stds }, { data: fs }, { data: exps }, { data: allPays }, { data: tps }] = await Promise.all([
       supabase.from("students").select("*").eq("archived", false).order("name"),
       supabase.from("fees").select("*").order("created_at", { ascending: false }),
       supabase.from("expenses").select("*").order("created_at", { ascending: false }),
-      supabase.from("payments").select("*").eq("status", "Paid")
+      supabase.from("payments").select("*").eq("status", "Paid"),
+      supabase.from("topups").select("*").order("created_at", { ascending: false })
     ]);
 
     if (stds) setStudents(stds);
@@ -42,12 +50,12 @@ export default function FinancePage() {
     }
     if (exps) setExpenses(exps);
     if (allPays) setAllPayments(allPays);
+    if (tps) setTopups(tps);
     setLoading(false);
   };
 
   useEffect(() => { fetchData(); }, []);
 
-  // Fetch ONLY the active session's payments for the grid
   useEffect(() => {
     if (!activeFee) return;
     supabase.from("payments").select("*").eq("fee_id", activeFee.id).then(({ data }) => {
@@ -55,9 +63,44 @@ export default function FinancePage() {
     });
   }, [activeFee]);
 
-  const totalCollected = allPayments.reduce((sum, p) => sum + Number(p.amount_paid), 0);
-  const totalExpenses = expenses.reduce((sum, e) => sum + Number(e.amount), 0);
-  const currentBalance = totalCollected - totalExpenses;
+  // Build list of months that have any finance activity
+  const monthOptions = useMemo(() => {
+    const months = new Set<string>();
+    const addMonth = (iso?: string) => {
+      if (!iso) return;
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return;
+      months.add(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
+    };
+    allPayments.forEach(p => addMonth(p.date_paid || p.created_at));
+    expenses.forEach(e => addMonth(e.created_at));
+    topups.forEach(t => addMonth(t.created_at));
+    return Array.from(months).sort().reverse(); // newest first
+  }, [allPayments, expenses, topups]);
+
+  // Month label helper (e.g. "September 2024")
+  const monthLabel = (ym: string) => {
+    const [y, m] = ym.split("-").map(Number);
+    return new Date(y, m - 1, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+  };
+
+  const inMonth = (iso?: string) => {
+    if (monthFilter === "all") return true;
+    if (!iso) return false;
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return false;
+    const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+    return ym === monthFilter;
+  };
+
+  const filteredPayments = allPayments.filter(p => inMonth(p.date_paid || p.created_at));
+  const filteredExpenses = expenses.filter(e => inMonth(e.created_at));
+  const filteredTopups = topups.filter(t => inMonth(t.created_at));
+
+  const totalCollected = filteredPayments.reduce((sum, p) => sum + Number(p.amount_paid), 0);
+  const totalTopups = filteredTopups.reduce((sum, t) => sum + Number(t.amount), 0);
+  const totalExpenses = filteredExpenses.reduce((sum, e) => sum + Number(e.amount), 0);
+  const currentBalance = totalCollected + totalTopups - totalExpenses;
 
   const handleCreateFee = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,7 +153,7 @@ export default function FinancePage() {
 
     setAllPayments(prev => {
       if (isPaid) return prev.filter(p => !(p.student_id === studentId && p.fee_id === activeFee.id));
-      return [...prev, { student_id: studentId, fee_id: activeFee.id, status: newStatus, amount_paid: amount }];
+      return [...prev, { student_id: studentId, fee_id: activeFee.id, status: newStatus, amount_paid: amount, date_paid: new Date().toISOString() }];
     });
 
     await supabase.from("payments").upsert({
@@ -147,7 +190,40 @@ export default function FinancePage() {
       setSaving(false);
     } else {
       setMessage("Expense deleted.");
-      await fetchData(); // Refresh the list and the balance
+      await fetchData();
+      setSaving(false);
+    }
+  };
+
+  const handleAddTopup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!topupDesc || !topupAmount) return;
+    setSaving(true);
+    const { error } = await supabase.from("topups").insert([{
+      description: topupDesc,
+      amount: Number(topupAmount),
+      reference_no: topupRef
+    }]);
+    if (error) setMessage("Error adding funds: " + error.message);
+    else {
+      setTopupDesc(""); setTopupAmount(""); setTopupRef("");
+      await fetchData();
+      setMessage("Funds added to counter!");
+    }
+    setSaving(false);
+  };
+
+  const handleDeleteTopup = async (topupId: string) => {
+    if (!confirm("Are you sure you want to delete this top-up? The balance will be updated.")) return;
+
+    setSaving(true);
+    const { error } = await supabase.from("topups").delete().eq("id", topupId);
+    if (error) {
+      setMessage("Error deleting top-up: " + error.message);
+      setSaving(false);
+    } else {
+      setMessage("Top-up deleted.");
+      await fetchData();
       setSaving(false);
     }
   };
@@ -177,7 +253,7 @@ export default function FinancePage() {
 
             <div className="flex flex-col items-start sm:items-end justify-center px-2 py-1">
               <span className="text-[11px] font-bold uppercase tracking-[0.1em] text-[var(--muted)] mb-1">
-                Current Balance
+                {monthFilter === "all" ? "Current Balance" : `Balance — ${monthLabel(monthFilter)}`}
               </span>
               <div className="flex items-baseline gap-1">
                 <span className="text-xl font-bold text-[var(--muted)]">₱</span>
@@ -191,6 +267,26 @@ export default function FinancePage() {
             </div>
           </div>
         </header>
+
+        {/* MONTH FILTER */}
+        <div className="flex flex-wrap gap-3 items-center mb-5">
+          <label className="field-label !mb-0">Filter by month</label>
+          <select
+            value={monthFilter}
+            onChange={e => setMonthFilter(e.target.value)}
+            className="field max-w-xs"
+          >
+            <option value="all">All time</option>
+            {monthOptions.map(ym => (
+              <option key={ym} value={ym}>{monthLabel(ym)}</option>
+            ))}
+          </select>
+          <span className="text-xs" style={{ color: "var(--muted)" }}>
+            {monthFilter === "all"
+              ? "Showing all records"
+              : `Showing ${monthLabel(monthFilter)} only`}
+          </span>
+        </div>
 
         {message && <p role="status" className="notice mb-4">{message}</p>}
 
@@ -285,12 +381,15 @@ export default function FinancePage() {
             </section>
 
             <section className="panel panel-pad">
-              <h2 className="panel-title mb-4">Recent Withdrawals / Expenses</h2>
-              {expenses.length === 0 ? (
-                <p className="text-sm text-[var(--muted)]">No expenses logged yet.</p>
+              <h2 className="panel-title mb-4">
+                Recent Withdrawals / Expenses
+                {monthFilter !== "all" && <span className="text-xs font-normal ml-2" style={{ color: "var(--muted)" }}>({monthLabel(monthFilter)})</span>}
+              </h2>
+              {filteredExpenses.length === 0 ? (
+                <p className="text-sm text-[var(--muted)]">{monthFilter !== "all" ? "No expenses this month." : "No expenses logged yet."}</p>
               ) : (
                 <ul className="space-y-2">
-                                    {expenses.map(ex => (
+                  {filteredExpenses.map(ex => (
                     <li key={ex.id} className="flex justify-between items-center p-3 rounded-lg bg-[var(--surface-muted)] text-sm">
                       <div>
                         <p className="font-bold">{ex.description}</p>
@@ -300,11 +399,41 @@ export default function FinancePage() {
                       <div className="flex items-center gap-3">
                         <span className="font-bold text-[var(--danger)]">-₱{Number(ex.amount).toFixed(2)}</span>
                         
-                        {/* NEW DELETE BUTTON */}
                         <button 
                           onClick={() => handleDeleteExpense(ex.id)}
                           className="text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] transition-colors p-1.5 rounded-md"
                           title="Delete expense"
+                        >
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section className="panel panel-pad">
+              <h2 className="panel-title mb-4">
+                Manual Top-ups (Added to Counter)
+                {monthFilter !== "all" && <span className="text-xs font-normal ml-2" style={{ color: "var(--muted)" }}>({monthLabel(monthFilter)})</span>}
+              </h2>
+              {filteredTopups.length === 0 ? (
+                <p className="text-sm text-[var(--muted)]">{monthFilter !== "all" ? "No top-ups this month." : "No manual top-ups recorded."}</p>
+              ) : (
+                <ul className="space-y-2">
+                  {filteredTopups.map(tp => (
+                    <li key={tp.id} className="flex justify-between items-center p-3 rounded-lg bg-[var(--surface-muted)] text-sm">
+                      <div>
+                        <p className="font-bold">{tp.description}</p>
+                        <p className="text-xs text-[var(--muted)]">{new Date(tp.created_at).toLocaleDateString()} {tp.reference_no && `• Ref: ${tp.reference_no}`}</p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span className="font-bold text-[var(--success)]">+₱{Number(tp.amount).toFixed(2)}</span>
+                        <button 
+                          onClick={() => handleDeleteTopup(tp.id)}
+                          className="text-[var(--muted)] hover:text-[var(--danger)] hover:bg-[var(--danger-soft)] transition-colors p-1.5 rounded-md"
+                          title="Delete top-up"
                         >
                           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/></svg>
                         </button>
@@ -348,6 +477,26 @@ export default function FinancePage() {
                   <input value={expenseRef} onChange={e => setExpenseRef(e.target.value)} className="field" placeholder="OR #1234" />
                 </div>
                 <button disabled={saving} className="btn btn-danger w-full">Log Withdrawal</button>
+              </form>
+            </section>
+
+            <section className="panel panel-pad">
+              <h2 className="panel-title mb-2">Add Funds to Counter</h2>
+              <p className="panel-subtitle mb-3">Manually add money not tied to a collection session (e.g. donations, prior balance).</p>
+              <form onSubmit={handleAddTopup} className="space-y-3">
+                <div>
+                  <label className="field-label">Description</label>
+                  <input required value={topupDesc} onChange={e => setTopupDesc(e.target.value)} className="field" placeholder="Donation from PTA" />
+                </div>
+                <div>
+                  <label className="field-label">Amount (₱)</label>
+                  <input required type="number" min="0.01" step="0.01" value={topupAmount} onChange={e => setTopupAmount(e.target.value)} className="field" placeholder="500" />
+                </div>
+                <div>
+                  <label className="field-label">Reference No. (Optional)</label>
+                  <input value={topupRef} onChange={e => setTopupRef(e.target.value)} className="field" placeholder="OR #5678" />
+                </div>
+                <button disabled={saving} className="btn btn-primary w-full">Add to Counter</button>
               </form>
             </section>
           </div>
